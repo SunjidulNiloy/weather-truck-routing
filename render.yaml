@@ -1,0 +1,17 @@
+# Render Blueprint: New > Blueprint, pick this repository, Apply.
+services:
+  - type: web
+    name: weather-truck-routing
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_DEBUG
+        value: "0"
+      - key: DJANGO_ALLOWED_HOSTS
+        value: ".onrender.com"
+      # Optional: a paid Open-Meteo key for commercial use.
+      - key: OPEN_METEO_API_KEY
+        sync: false

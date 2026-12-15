@@ -1,0 +1,112 @@
+import logging
+
+from django.conf import settings
+from rest_framework import status
+from rest_framework.decorators import api_view
+from rest_framework.request import Request
+from rest_framework.response import Response
+
+from .heatmap import build_heatmap
+from .planner import TripRequest, plan_trip
+from .serializers import INTERVALS, MAX_DAYS_AHEAD, HeatmapSerializer, PlanSerializer
+from .services.geocoding import Place
+from .services.http import UpstreamError
+from .services.providers import geocoder
+from .services.routing import NoRouteError
+
+log = logging.getLogger(__name__)
+
+
+def _error(message: str, code: int, field: str | None = None) -> Response:
+    body = {"error": message}
+    if field:
+        body["field"] = field
+    return Response(body, status=code)
+
+
+@api_view(["GET"])
+def health(_request: Request) -> Response:
+    return Response({"ok": True})
+
+
+@api_view(["GET"])
+def config(_request: Request) -> Response:
+    return Response(
+        {
+            "demo_mode": settings.DEMO_MODE,
+            "checkpoint_intervals": list(INTERVALS),
+            "max_days_ahead": MAX_DAYS_AHEAD,
+            "corridor_miles": settings.HEATMAP_CORRIDOR_MILES,
+            "truck_max_speed_mph": settings.TRUCK_MAX_SPEED_MPH,
+        }
+    )
+
+
+@api_view(["GET"])
+def geocode(request: Request) -> Response:
+    q = request.query_params.get("q", "").strip()
+    if len(q) < 2:
+        return Response({"results": []})
+    try:
+        places = geocoder().search(q[:200])
+    except UpstreamError as exc:
+        return _error(f"Place search is unavailable right now ({exc.message}).", status.HTTP_502_BAD_GATEWAY)
+    return Response({"results": [p.as_dict() for p in places]})
+
+
+def _resolve(data: dict, field: str) -> Place:
+    if "lat" in data and "lon" in data:
+        label = data.get("label") or f"{data['lat']:.5f}, {data['lon']:.5f}"
+        return Place(label, data["lat"], data["lon"])
+    results = geocoder().search(data["label"], limit=1)
+    if not results:
+        raise LookupError(field)
+    return results[0]
+
+
+@api_view(["POST"])
+def plan(request: Request) -> Response:
+    ser = PlanSerializer(data=request.data)
+    if not ser.is_valid():
+        return Response({"error": "Please check the trip details.", "fields": ser.errors}, status=400)
+    d = ser.validated_data
+    try:
+        origin = _resolve(d["origin"], "origin")
+        destination = _resolve(d["destination"], "destination")
+    except LookupError as exc:
+        which = str(exc.args[0])
+        return _error(f"Couldn't find the {which}. Try a city and state, or pick a suggestion.", 400, which)
+    except UpstreamError as exc:
+        return _error(f"Place search is unavailable right now ({exc.message}).", 502)
+    if (round(origin.lat, 4), round(origin.lon, 4)) == (round(destination.lat, 4), round(destination.lon, 4)):
+        return _error("Origin and destination are the same place.", 400)
+
+    req = TripRequest(
+        origin=origin,
+        destination=destination,
+        departure=d["departure_time"],
+        load_lb=d["load_weight_lb"],
+        interval_miles=float(d["checkpoint_interval_miles"]),
+        hos=d["hos_breaks"],
+    )
+    try:
+        return Response(plan_trip(req))
+    except NoRouteError as exc:
+        return _error(str(exc), 422)
+    except UpstreamError as exc:
+        log.warning("Upstream failure while planning: %s", exc)
+        return _error(f"{exc.service} is unavailable right now ({exc.message}). Please try again.", 502)
+
+
+@api_view(["POST"])
+def heatmap(request: Request) -> Response:
+    ser = HeatmapSerializer(data=request.data)
+    if not ser.is_valid():
+        return Response({"error": "Invalid heatmap request.", "fields": ser.errors}, status=400)
+    d = ser.validated_data
+    lines = [[(p[0], p[1]) for p in line] for line in d["routes"]]
+    try:
+        return Response(build_heatmap(lines, d["departure_time"], d["load_weight_lb"], d["hours"]))
+    except UpstreamError as exc:
+        log.warning("Upstream failure while building heatmap: %s", exc)
+        return _error(f"{exc.service} is unavailable right now ({exc.message}).", 502)
