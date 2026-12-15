@@ -1,5 +1,6 @@
 import { memo } from "react";
-import { formatDateTime, formatDuration, formatMiles } from "../lib/format";
+import { formatDateTime, formatDuration, formatMiles, formatTime, zoneAbbr } from "../lib/format";
+import { useTimeZone } from "../lib/timezone";
 import { ROUTE_COLORS } from "../lib/risk";
 import type { Checkpoint, RouteOption } from "../types";
 import CheckpointTable from "./CheckpointTable";
@@ -8,13 +9,18 @@ import RiskChip from "./RiskChip";
 
 interface Props {
   route: RouteOption;
+  /** Destination time zone, to also show the arrival in local time there. */
+  destTz?: string;
   selected: boolean;
   onSelect: (id: string) => void;
   onPickCheckpoint: (routeId: string, cp: Checkpoint) => void;
 }
 
-function RouteCard({ route, selected, onSelect, onPickCheckpoint }: Props) {
+function RouteCard({ route, destTz, selected, onSelect, onPickCheckpoint }: Props) {
+  const tz = useTimeZone();
   const s = route.risk_summary;
+  const arrival = new Date(route.arrival);
+  const otherZone = destTz && zoneAbbr(destTz, arrival) !== zoneAbbr(tz, arrival);
   const breaks = route.duration_s - route.drive_duration_s;
   return (
     <article className={`route-card${selected ? " selected" : ""}${route.recommended ? " recommended" : ""}`}>
@@ -25,7 +31,7 @@ function RouteCard({ route, selected, onSelect, onPickCheckpoint }: Props) {
         <span className="route-title">
           <strong>{route.name}</strong>
           {route.recommended && <span className="rec-tag">Recommended</span>}
-          <small>{route.via || "Main roads"}</small>
+          <small>{route.via ? `Via ${route.via}` : "Road names unavailable"}</small>
         </span>
         <RiskChip level={s.max_level} />
       </button>
@@ -37,13 +43,26 @@ function RouteCard({ route, selected, onSelect, onPickCheckpoint }: Props) {
         </div>
         <div>
           <dt>Travel time</dt>
-          <dd title={breaks > 0 ? `${formatDuration(route.drive_duration_s)} driving + ${formatDuration(breaks)} rest` : undefined}>
+          <dd
+            title={
+              breaks > 0
+                ? `${formatDuration(route.drive_duration_s)} driving + ${formatDuration(breaks)} rest`
+                : undefined
+            }
+          >
             {formatDuration(route.duration_s)}
           </dd>
         </div>
         <div>
           <dt>Arrives</dt>
-          <dd>{formatDateTime(route.arrival)}</dd>
+          <dd>
+            {formatDateTime(arrival, tz)}
+            {otherZone && (
+              <small className="local-arrival">
+                {formatTime(arrival, destTz)} {zoneAbbr(destTz, arrival)} at destination
+              </small>
+            )}
+          </dd>
         </div>
       </dl>
 

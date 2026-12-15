@@ -51,7 +51,7 @@ describe("weather fallback", () => {
     const out = await api.plan({
       origin: { label: "Chicago, IL" },
       destination: { label: "Denver, CO" },
-      departure_time: "2026-12-15T10:00:00Z",
+      departure_local: "2026-12-15T10:00",
       load_weight_lb: 35000,
       checkpoint_interval_miles: 25,
       hos_breaks: true,
@@ -66,6 +66,32 @@ describe("weather fallback", () => {
     };
     expect(resent.weather.cells).toHaveLength(3);
     expect(resent.weather.data).toHaveLength(3);
+  });
+
+  it("keeps earlier forecasts when the server asks for more cells a second time", async () => {
+    const bodies: { weather?: { cells: unknown[] } }[] = [];
+    const extra = { ...needed, cells: [[42.0, -89.0]] as [number, number][] };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/heatmap")) {
+          bodies.push(JSON.parse(String(init?.body)));
+          if (bodies.length === 1) return json({ error: "limited", weather_needed: needed }, 409);
+          if (bodies.length === 2) return json({ error: "limited", weather_needed: extra }, 409);
+          return json({ cells: [] });
+        }
+        const lats = new URL(url).searchParams.get("latitude")!.split(",");
+        const items = lats.map((lat) => ({ latitude: Number(lat), hourly: { time: [1] } }));
+        return json(items.length === 1 ? items[0] : items);
+      }),
+    );
+    const line: [number, number][] = [
+      [41.8, -87.6],
+      [41.8, -104.6],
+    ];
+    await expect(api.heatmap([line], "2026-12-15T10:00:00Z", 35000)).resolves.toEqual({ cells: [] });
+    expect(bodies).toHaveLength(3);
+    expect(bodies[2].weather?.cells).toHaveLength(4);
   });
 
   it("reports the weather service's own reason when it refuses the browser too", async () => {

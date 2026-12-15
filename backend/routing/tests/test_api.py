@@ -72,7 +72,7 @@ class TestPlan:
 
     def test_coordinates_skip_geocoding(self, client):
         resp = plan(client, origin={"lat": 41.0, "lon": -90.0, "label": "Somewhere"})
-        assert resp.json()["origin"] == {"label": "Somewhere", "lat": 41.0, "lon": -90.0}
+        assert resp.json()["origin"] == {"label": "Somewhere", "lat": 41.0, "lon": -90.0, "tz": "America/Chicago"}
 
 
 @pytest.mark.usefixtures("demo_mode")
@@ -310,3 +310,41 @@ def test_pages_send_their_origin_as_referer_to_other_sites(client):
     # OpenStreetMap's tile servers block tile requests that carry no Referer.
     resp = client.get("/api/health")
     assert resp["Referrer-Policy"] == "strict-origin-when-cross-origin"
+
+
+def test_rate_limited_heatmap_takes_forecasts_from_the_browser(client, monkeypatch, real_providers):
+    from routing.services import weather as om_mod
+    from routing.services.http import UpstreamError
+
+    def refused(service, url, params=None):
+        raise UpstreamError("Open-Meteo", "Daily API request limit exceeded.", 429)
+
+    monkeypatch.setattr(om_mod, "get_json", refused)
+    dep = (datetime.now(UTC) + timedelta(hours=2)).replace(minute=0, second=0, microsecond=0)
+    body = {
+        "routes": [[[41.8, -87.6 - i * 0.5] for i in range(35)], [[41.0, -87.6 - i * 0.5] for i in range(35)]],
+        "departure_time": dep.isoformat(),
+        "load_weight_lb": 35000,
+    }
+    first = client.post("/api/heatmap", body, content_type="application/json")
+    assert first.status_code == 409, first.content
+    needed = first.json()["weather_needed"]
+    data = []
+    cells = needed["cells"]
+    for i in range(0, len(cells), needed["chunk_size"]):
+        chunk = cells[i : i + needed["chunk_size"]]
+        query = {
+            **needed["params"],
+            "latitude": ",".join(f"{c[0]:.4f}" for c in chunk),
+            "longitude": ",".join(f"{c[1]:.4f}" for c in chunk),
+        }
+        data += _open_meteo_locations(query)
+    supplied = {
+        "start_date": needed["params"]["start_date"],
+        "end_date": needed["params"]["end_date"],
+        "cells": cells,
+        "data": data,
+    }
+    second = client.post("/api/heatmap", {**body, "weather": supplied}, content_type="application/json")
+    assert second.status_code == 200, second.content[:500]
+    assert len(second.json()["cells"]) > 0

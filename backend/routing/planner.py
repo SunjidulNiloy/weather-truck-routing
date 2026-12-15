@@ -14,6 +14,7 @@ from .domain.risk import RiskAssessment, RiskLevel, WeatherSample, assess
 from .domain.route import Checkpoint, Timeline, build_checkpoints
 from .services.geocoding import Place
 from .services.providers import routing_provider, weather_provider
+from .services.timezones import tz_at
 
 ROUTE_IDS = "ABC"
 DRAW_TOLERANCE_DEG = 0.0008  # ~80 m: plenty for drawing, far fewer points
@@ -182,8 +183,8 @@ def plan_trip(req: TripRequest) -> dict:
         r["rank"] = rank[r["id"]]
         r["recommended"] = r["id"] == rec.best
     return {
-        "origin": req.origin.as_dict(),
-        "destination": req.destination.as_dict(),
+        "origin": {**req.origin.as_dict(), "tz": tz_at(req.origin.lat, req.origin.lon)},
+        "destination": {**req.destination.as_dict(), "tz": tz_at(req.destination.lat, req.destination.lon)},
         "departure": _iso(req.departure),
         "load_weight_lb": req.load_lb,
         "checkpoint_interval_miles": req.interval_miles,

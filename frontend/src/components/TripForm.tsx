@@ -1,3 +1,5 @@
+import { zoneAbbr } from "../lib/format";
+import { zoneCity } from "../lib/timezone";
 import type { PlaceInputValue } from "../types";
 import PlaceInput from "./PlaceInput";
 
@@ -59,7 +61,7 @@ export default function TripForm({ values, onChange, onSubmit, loading, fieldErr
 
       <div className="row">
         <div className="field">
-          <label htmlFor="departure">Departure</label>
+          <label htmlFor="departure">Departure (local time)</label>
           <input
             id="departure"
             type="datetime-local"
@@ -67,7 +69,13 @@ export default function TripForm({ values, onChange, onSubmit, loading, fieldErr
             value={values.departure}
             onChange={(e) => set("departure", e.target.value)}
             aria-invalid={!!fieldErrors.departure_time || undefined}
+            aria-describedby="departure-hint"
           />
+          <p id="departure-hint" className="departure-hint">
+            {values.origin.tz
+              ? `${zoneCity(values.origin.tz)} time (${zoneAbbr(values.origin.tz)})`
+              : "Time zone set from the origin"}
+          </p>
         </div>
         <div className="field">
           <label htmlFor="load">Load weight (lb)</label>

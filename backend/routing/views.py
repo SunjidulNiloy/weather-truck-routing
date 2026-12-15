@@ -1,4 +1,5 @@
 import logging
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from rest_framework import status
@@ -8,11 +9,12 @@ from rest_framework.response import Response
 
 from .heatmap import build_heatmap
 from .planner import TripRequest, plan_trip
-from .serializers import INTERVALS, MAX_DAYS_AHEAD, HeatmapSerializer, PlanSerializer
+from .serializers import INTERVALS, MAX_DAYS_AHEAD, HeatmapSerializer, PlanSerializer, departure_problem
 from .services.geocoding import Place
 from .services.http import UpstreamError
 from .services.providers import geocoder, weather_provider
 from .services.routing import NoRouteError
+from .services.timezones import tz_at
 from .services.weather import WeatherNeeded
 
 log = logging.getLogger(__name__)
@@ -52,7 +54,7 @@ def geocode(request: Request) -> Response:
         places = geocoder().search(q[:200])
     except UpstreamError as exc:
         return _error(f"Place search is unavailable right now ({exc.message}).", status.HTTP_502_BAD_GATEWAY)
-    return Response({"results": [p.as_dict() for p in places]})
+    return Response({"results": [{**p.as_dict(), "tz": tz_at(p.lat, p.lon)} for p in places]})
 
 
 def _weather_needed(exc: WeatherNeeded) -> Response:
@@ -106,12 +108,22 @@ def plan(request: Request) -> Response:
     if (round(origin.lat, 4), round(origin.lon, 4)) == (round(destination.lat, 4), round(destination.lon, 4)):
         return _error("Origin and destination are the same place.", 400)
 
+    if "departure_time" in d:
+        departure = d["departure_time"]
+    else:
+        # A wall-clock time at the origin: place it in the origin's time zone.
+        departure = d["departure_local"].replace(tzinfo=ZoneInfo(tz_at(origin.lat, origin.lon)))
+        if problem := departure_problem(departure):
+            return Response(
+                {"error": "Please check the trip details.", "fields": {"departure_time": [problem]}}, status=400
+            )
+
     if bad := _supply_weather(d):
         return bad
     req = TripRequest(
         origin=origin,
         destination=destination,
-        departure=d["departure_time"],
+        departure=departure,
         load_lb=d["load_weight_lb"],
         interval_miles=float(d["checkpoint_interval_miles"]),
         hos=d["hos_breaks"],

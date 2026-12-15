@@ -24,9 +24,19 @@ function truckIcon(id: string, selected: boolean): L.DivIcon {
 }
 
 /** Where each truck would be at the forecast slider's time. */
-export default function TruckMarkers({ routes, hour, selectedId }: { routes: RouteOption[]; hour: number; selectedId: string | null }) {
+export default function TruckMarkers({
+  routes,
+  hour,
+  selectedId,
+}: {
+  routes: RouteOption[];
+  hour: number;
+  selectedId: string | null;
+}) {
+  // At departure every truck sits on the Start pin and would hide it, so the
+  // trucks appear once they have left.
   const positions = useMemo(
-    () => routes.map((r) => ({ r, pos: positionAt(r.track, hour * 3600) })),
+    () => (hour < 0.25 ? [] : routes.map((r) => ({ r, pos: positionAt(r.track, hour * 3600) }))),
     [routes, hour],
   );
   return (

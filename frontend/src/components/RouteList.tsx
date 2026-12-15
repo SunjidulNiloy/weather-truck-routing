@@ -39,13 +39,15 @@ export default function RouteList({ plan, selectedId, onSelect, onPickCheckpoint
       </div>
       {plan.routes.length < 3 && (
         <p className="muted small">
-          Only {plan.routes.length} distinct route{plan.routes.length === 1 ? "" : "s"} could be found between these places.
+          Only {plan.routes.length} distinct route{plan.routes.length === 1 ? "" : "s"} could be found between these
+          places.
         </p>
       )}
       {ordered.map((r) => (
         <RouteCard
           key={r.id}
           route={r}
+          destTz={plan.destination.tz}
           selected={r.id === selectedId}
           onSelect={onSelect}
           onPickCheckpoint={onPickCheckpoint}

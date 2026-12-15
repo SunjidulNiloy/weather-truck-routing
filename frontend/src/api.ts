@@ -107,19 +107,40 @@ export async function fetchForecasts(needed: WeatherNeeded, signal?: AbortSignal
   };
 }
 
-/** POST, and if the server asks for forecasts, fetch them and send once more. */
+type SuppliedWeather = Awaited<ReturnType<typeof fetchForecasts>>;
+
+/** Add newly fetched forecasts to the ones already gathered for this request. */
+function mergeWeather(prev: SuppliedWeather | undefined, next: SuppliedWeather): SuppliedWeather {
+  if (!prev || prev.start_date !== next.start_date || prev.end_date !== next.end_date) return next;
+  const seen = new Set(next.cells.map((c) => c.join(",")));
+  const keep = prev.cells.map((c, i) => [c, prev.data[i]] as const).filter(([c]) => !seen.has(c.join(",")));
+  return {
+    ...next,
+    cells: [...keep.map(([c]) => c), ...next.cells],
+    data: [...keep.map(([, d]) => d), ...next.data],
+  };
+}
+
+/**
+ * POST, and if the server asks for forecasts, fetch them and send again.
+ * A few rounds are allowed: the server may still be missing some cells (for
+ * example after a restart cleared its cache), and each round sends everything
+ * gathered so far.
+ */
 async function postWithWeather<T>(path: string, payload: object, signal?: AbortSignal): Promise<T> {
   const send = (body: object) => call<T>(path, { method: "POST", body: JSON.stringify(body), signal });
-  try {
-    return await send(payload);
-  } catch (err) {
-    const needed =
-      err instanceof ApiError && err.status === 409
-        ? (err.body?.weather_needed as WeatherNeeded | undefined)
-        : undefined;
-    if (!needed) throw err;
-    const weather = await fetchForecasts(needed, signal);
-    return send({ ...payload, weather });
+  let weather: SuppliedWeather | undefined;
+  for (let round = 0; ; round++) {
+    try {
+      return await send(weather ? { ...payload, weather } : payload);
+    } catch (err) {
+      const needed =
+        err instanceof ApiError && err.status === 409
+          ? (err.body?.weather_needed as WeatherNeeded | undefined)
+          : undefined;
+      if (!needed || round >= 2) throw err;
+      weather = mergeWeather(weather, await fetchForecasts(needed, signal));
+    }
   }
 }
 

@@ -20,4 +20,6 @@ COPY --from=web /web/dist /app/frontend/dist
 RUN useradd --create-home app && chown -R app /app
 USER app
 EXPOSE 8000
-CMD gunicorn config.wsgi --bind 0.0.0.0:${PORT:-8000} --workers 2 --threads 4 --timeout 90 --access-logfile -
+# One process with threads: the forecast cache and the "weather service is refusing us"
+# flag live in memory, so every request must see the same copy.
+CMD gunicorn config.wsgi --bind 0.0.0.0:${PORT:-8000} --workers 1 --threads 8 --timeout 90 --access-logfile -

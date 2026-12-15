@@ -6,12 +6,14 @@ export interface Place {
   label: string;
   lat: number;
   lon: number;
+  tz?: string; // IANA time zone, e.g. "America/Chicago"
 }
 
 export interface PlaceInputValue {
   label: string;
   lat?: number;
   lon?: number;
+  tz?: string;
 }
 
 export interface Weather {
@@ -83,8 +85,8 @@ export interface RouteOption {
 }
 
 export interface PlanResponse {
-  origin: Place;
-  destination: Place;
+  origin: Place & { tz: string };
+  destination: Place & { tz: string };
   departure: string;
   load_weight_lb: number;
   checkpoint_interval_miles: number;
@@ -106,7 +108,8 @@ export interface HeatmapResponse {
 export interface PlanRequest {
   origin: PlaceInputValue;
   destination: PlaceInputValue;
-  departure_time: string;
+  /** Wall-clock time at the origin ("2026-12-15T17:00"); the API applies the origin's time zone. */
+  departure_local: string;
   load_weight_lb: number;
   checkpoint_interval_miles: number;
   hos_breaks: boolean;

@@ -24,10 +24,47 @@ MAX_SLOWDOWN = 1.6  # discard options more than 60% slower than the fastest
 MAX_OVERLAP = 0.8  # discard options sharing more than 80% of their length with another
 
 
+def decode_polyline(encoded: str, precision: int = 6) -> list[LatLon]:
+    """Decode an encoded polyline (Google's algorithm; OSRM's polyline6 uses precision 6)."""
+    coords: list[LatLon] = []
+    factor = 10**precision
+    index = lat = lon = 0
+    while index < len(encoded):
+        deltas = []
+        for _ in range(2):
+            shift = result = 0
+            while True:
+                b = ord(encoded[index]) - 63
+                index += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20:
+                    break
+            deltas.append(~(result >> 1) if result & 1 else result >> 1)
+        lat += deltas[0]
+        lon += deltas[1]
+        coords.append((lat / factor, lon / factor))
+    return coords
+
+
+def road_summary(legs: list[dict], limit: int = 3) -> str:
+    """Main roads of a route, from OSRM's per-leg summaries ("I 80, I 76")."""
+    names: list[str] = []
+    for leg in legs:
+        for name in (leg.get("summary") or "").split(","):
+            name = name.strip()
+            if name and name not in names:
+                names.append(name)
+    return ", ".join(names[:limit])
+
+
 def parse_osrm_route(item: dict) -> Route:
-    """OSRM route (geometries=geojson, annotations=duration) -> Route."""
-    coords_lonlat = item["geometry"]["coordinates"]
-    coords = [(lat, lon) for lon, lat in coords_lonlat]
+    """OSRM route (geometries=polyline6 or geojson, annotations=duration) -> Route."""
+    geometry = item["geometry"]
+    if isinstance(geometry, str):
+        coords = decode_polyline(geometry, 6)
+    else:
+        coords = [(lat, lon) for lon, lat in geometry["coordinates"]]
     durations: list[float] = []
     for leg in item["legs"]:
         durations.extend(leg["annotation"]["duration"])
@@ -35,8 +72,7 @@ def parse_osrm_route(item: dict) -> Route:
     # annotations already line up with the geometry's segments.
     if len(durations) != len(coords) - 1:
         raise UpstreamError("OSRM", "route annotations do not match its geometry")
-    summary = ", ".join(s for s in (leg.get("summary", "") for leg in item["legs"]) if s)
-    return Route(coords=coords, segment_durations_s=durations, summary=summary)
+    return Route(coords=coords, segment_durations_s=durations, summary=road_summary(item["legs"]))
 
 
 def overlap_fraction(candidate: Route, other: Route, tolerance_m: float = 800) -> float:
@@ -74,11 +110,13 @@ class OsrmRouting:
 
     def _request(self, points: list[LatLon], alternatives: bool) -> list[Route]:
         path = ";".join(f"{lon:.6f},{lat:.6f}" for lat, lon in points)
+        # Steps are only requested because OSRM names a route's main roads
+        # (its leg summaries) only when they are; polyline6 keeps that small.
         params = {
             "overview": "full",
-            "geometries": "geojson",
+            "geometries": "polyline6",
             "annotations": "duration",
-            "steps": "false",
+            "steps": "true",
             "alternatives": "3" if alternatives else "false",
         }
         data = get_json("OSRM", f"{self.base}/route/v1/driving/{path}", params)

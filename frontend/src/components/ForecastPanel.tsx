@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { SCALES, cssColor, rampColor } from "../lib/heatmap";
 import { formatDateTime } from "../lib/format";
+import { useTimeZone } from "../lib/timezone";
 import { LEVELS, levelColor } from "../lib/risk";
 import type { HeatVariable, HeatmapResponse, RouteOption } from "../types";
 
@@ -16,6 +17,7 @@ interface Props {
   visible: boolean;
   onVisible: (v: boolean) => void;
   selected: RouteOption | null;
+  onRetry: () => void;
 }
 
 const VARIABLES: { key: HeatVariable; label: string }[] = [
@@ -63,6 +65,7 @@ function Legend({ variable }: { variable: HeatVariable }) {
 }
 
 export default function ForecastPanel(p: Props) {
+  const tz = useTimeZone();
   const [playing, setPlaying] = useState(false);
   const hourRef = useRef(p.hour);
   hourRef.current = p.hour;
@@ -88,6 +91,18 @@ export default function ForecastPanel(p: Props) {
   const at = new Date(new Date(p.departure).getTime() + p.hour * 3600_000);
   const ticks = p.selected?.checkpoints.filter((c) => c.elapsed_s <= MAX_H * 3600) ?? [];
 
+  if (p.error && !p.heat) {
+    // Without data, a slider and legend would suggest there is something to see.
+    return (
+      <div className="forecast-panel fp-error" role="status" aria-label="Corridor weather forecast">
+        <p>The corridor heatmap couldn't load. {p.error} The routes and checkpoint weather are not affected.</p>
+        <button type="button" className="retry" onClick={p.onRetry}>
+          Try again
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="forecast-panel" role="group" aria-label="Corridor weather forecast">
       <div className="fp-top">
@@ -104,7 +119,7 @@ export default function ForecastPanel(p: Props) {
           {playing ? "❚❚" : "▶"}
         </button>
         <div className="fp-time">
-          <strong>{formatDateTime(at)}</strong>
+          <strong>{formatDateTime(at, tz)}</strong>
           <span>departure +{Math.floor(p.hour)} h</span>
         </div>
         <div className="segmented small" role="radiogroup" aria-label="Heatmap layer">
@@ -135,7 +150,7 @@ export default function ForecastPanel(p: Props) {
           step={0.25}
           value={p.hour}
           aria-label="Hours after departure"
-          aria-valuetext={`${Math.floor(p.hour)} hours after departure, ${formatDateTime(at)}`}
+          aria-valuetext={`${Math.floor(p.hour)} hours after departure, ${formatDateTime(at, tz)}`}
           onChange={(e) => {
             setPlaying(false);
             onHour(Number(e.target.value));
@@ -168,7 +183,11 @@ export default function ForecastPanel(p: Props) {
             </>
           )}
           {p.error && <span className="error-text">{p.error}</span>}
-          {p.heat && !p.loading && !p.error && <>~{Math.round(p.heat.grid.cell_miles)} mi grid · ticks show {p.selected?.name ?? "route"} checkpoints</>}
+          {p.heat && !p.loading && !p.error && (
+            <>
+              ~{Math.round(p.heat.grid.cell_miles)} mi grid · ticks show {p.selected?.name ?? "route"} checkpoints
+            </>
+          )}
         </span>
       </div>
     </div>

@@ -133,6 +133,12 @@ sends the same request again with them attached; the server then scores them as 
 server remembers the refusal for 15 minutes so it doesn't keep asking. Turn this off with
 `WEATHER_BROWSER_FALLBACK=0`.
 
+The server runs as one process with threads, so the forecast cache and that refusal flag are
+shared by every request. If the browser is refused too (its own address has used up the daily
+limit), the heatmap panel says so with a Try again button instead of showing an empty slider;
+routes and checkpoint weather are unaffected. Setting `OPEN_METEO_API_KEY` (a paid Open-Meteo
+key) removes the shared limit altogether.
+
 ---
 
 ## Project structure
@@ -166,10 +172,10 @@ Dockerfile, render.yaml   One container serves the API and the built React app
 | GET  | `/api/health` | Liveness |
 | GET  | `/api/config` | Demo mode flag, allowed intervals, limits |
 | GET  | `/api/geocode?q=Denver` | Place suggestions |
-| POST | `/api/plan` | `{origin, destination, departure_time, load_weight_lb, checkpoint_interval_miles, hos_breaks}` -> routes, checkpoints, risk, recommendation |
+| POST | `/api/plan` | `{origin, destination, departure_local or departure_time, load_weight_lb, checkpoint_interval_miles, hos_breaks}` -> routes, checkpoints, risk, recommendation |
 | POST | `/api/heatmap` | `{routes: [[[lat, lon], ...]], departure_time, load_weight_lb}` -> grid and 49 hourly frames per layer |
 
-`departure_time` is ISO 8601 (UTC if no offset). `origin`/`destination` are `{"label": "Chicago, IL"}` or `{"label": "...", "lat": 41.88, "lon": -87.63}`.
+`departure_local` is a wall-clock time at the origin (`"2026-12-15T08:00"`), placed in the origin's time zone (looked up offline with timezonefinder); `departure_time` is an exact ISO 8601 instant (UTC if no offset). The response gives `origin.tz` and `destination.tz`, and the UI shows every time in the origin's zone, labelled, with the arrival also in destination time when the zone differs. `origin`/`destination` are `{"label": "Chicago, IL"}` or `{"label": "...", "lat": 41.88, "lon": -87.63}`.
 
 ## Data attribution
 

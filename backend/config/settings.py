@@ -74,8 +74,14 @@ REST_FRAMEWORK = {
 # --- External providers -----------------------------------------------------
 # All defaults are free and keyless. See README "External APIs".
 OSRM_BASE_URL = os.environ.get("OSRM_BASE_URL", "https://router.project-osrm.org")
-OPEN_METEO_URL = os.environ.get("OPEN_METEO_URL", "https://api.open-meteo.com/v1/forecast")
 OPEN_METEO_API_KEY = os.environ.get("OPEN_METEO_API_KEY", "")
+# Paid keys are served from Open-Meteo's customer host, free requests from the public one.
+OPEN_METEO_URL = os.environ.get(
+    "OPEN_METEO_URL",
+    "https://customer-api.open-meteo.com/v1/forecast"
+    if OPEN_METEO_API_KEY
+    else "https://api.open-meteo.com/v1/forecast",
+)
 # Where the browser fetches forecasts when the server is rate limited (see
 # routing/services/weather.py). Set WEATHER_BROWSER_FALLBACK=0 to turn it off.
 OPEN_METEO_PUBLIC_URL = os.environ.get("OPEN_METEO_PUBLIC_URL", "https://api.open-meteo.com/v1/forecast")

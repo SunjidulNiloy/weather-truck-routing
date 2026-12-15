@@ -5,7 +5,8 @@ import MapView from "./components/MapView";
 import RiskGuide from "./components/RiskGuide";
 import RouteList from "./components/RouteList";
 import TripForm, { type TripFormValues } from "./components/TripForm";
-import { nextFullHour, timeZoneName, toLocalInputValue } from "./lib/format";
+import { nextFullHour, zoneAbbr, zonedInputValue } from "./lib/format";
+import { TimeZoneContext, zoneCity } from "./lib/timezone";
 import type { Checkpoint, HeatVariable, HeatmapResponse, PlanResponse } from "./types";
 
 const FIELD_NAMES: Record<string, string> = {
@@ -16,22 +17,33 @@ const FIELD_NAMES: Record<string, string> = {
   checkpoint_interval_miles: "Checkpoint spacing",
 };
 
-function flattenFieldErrors(fields?: Record<string, unknown>, field?: string, message?: string): Record<string, string> {
+function flattenFieldErrors(
+  fields?: Record<string, unknown>,
+  field?: string,
+  message?: string,
+): Record<string, string> {
   const out: Record<string, string> = {};
   if (field && message) out[field] = message;
   for (const [k, v] of Object.entries(fields ?? {})) {
-    const text = Array.isArray(v) ? v.join(" ") : typeof v === "object" && v ? Object.values(v).flat().join(" ") : String(v);
+    const text = Array.isArray(v)
+      ? v.join(" ")
+      : typeof v === "object" && v
+        ? Object.values(v).flat().join(" ")
+        : String(v);
     out[k] = `${FIELD_NAMES[k] ?? k}: ${text}`;
   }
   return out;
 }
 
+// The default origin's zone, so the default departure is "next hour in Chicago".
+const DEFAULT_ORIGIN_TZ = "America/Chicago";
+
 export default function App() {
   const [demoMode, setDemoMode] = useState(false);
   const [form, setForm] = useState<TripFormValues>(() => ({
-    origin: { label: "Chicago, IL" },
+    origin: { label: "Chicago, IL", tz: DEFAULT_ORIGIN_TZ },
     destination: { label: "Denver, CO" },
-    departure: toLocalInputValue(nextFullHour()),
+    departure: zonedInputValue(nextFullHour(), DEFAULT_ORIGIN_TZ),
     loadLb: "35000",
     interval: 25,
     hos: true,
@@ -53,14 +65,22 @@ export default function App() {
   const inflight = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    api.config().then((c) => setDemoMode(c.demo_mode)).catch(() => undefined);
+    api
+      .config()
+      .then((c) => setDemoMode(c.demo_mode))
+      .catch(() => undefined);
   }, []);
 
   const loadHeatmap = useCallback((p: PlanResponse, signal: AbortSignal) => {
     setHeatLoading(true);
     setHeatError(null);
     api
-      .heatmap(p.routes.map((r) => r.geometry), p.departure, p.load_weight_lb, signal)
+      .heatmap(
+        p.routes.map((r) => r.geometry),
+        p.departure,
+        p.load_weight_lb,
+        signal,
+      )
       .then(setHeat)
       .catch((e: Error) => {
         if (e.name !== "AbortError") setHeatError(e.message);
@@ -76,8 +96,7 @@ export default function App() {
     if (!form.origin.label.trim()) errs.origin = "Enter an origin.";
     if (!form.destination.label.trim()) errs.destination = "Enter a destination.";
     if (!Number.isFinite(load) || load < 0) errs.load_weight_lb = "Enter the load weight in pounds.";
-    const dep = new Date(form.departure);
-    if (Number.isNaN(dep.getTime())) errs.departure_time = "Pick a departure date and time.";
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(form.departure)) errs.departure_time = "Pick a departure date and time.";
     setFieldErrors(errs);
     if (Object.keys(errs).length) return;
 
@@ -93,7 +112,7 @@ export default function App() {
         {
           origin: form.origin,
           destination: form.destination,
-          departure_time: dep.toISOString(),
+          departure_local: form.departure.slice(0, 16),
           load_weight_lb: load,
           checkpoint_interval_miles: form.interval,
           hos_breaks: form.hos,
@@ -110,7 +129,8 @@ export default function App() {
       })
       .catch((e: Error) => {
         if (e.name === "AbortError") return;
-        const fieldErrs = e instanceof ApiError && e.status === 400 ? flattenFieldErrors(e.fields, e.field, e.message) : {};
+        const fieldErrs =
+          e instanceof ApiError && e.status === 400 ? flattenFieldErrors(e.fields, e.field, e.message) : {};
         if (Object.keys(fieldErrs).length) {
           setFieldErrors(fieldErrs);
         } else {
@@ -131,82 +151,101 @@ export default function App() {
   const selected = plan?.routes.find((r) => r.id === selectedId) ?? null;
 
   return (
-    <div className="app">
-      <aside className="panel">
-        <header className="brand">
-          <div className="logo" aria-hidden>
-            ⛟
-          </div>
-          <div>
-            <h1>Weather-Aware Truck Routing</h1>
-            <p>Pick the safest route by weather, load and travel time.</p>
-          </div>
-        </header>
-
-        {demoMode && (
-          <p className="demo-banner">Demo mode: roads and weather are synthetic, not real forecasts.</p>
-        )}
-
-        <TripForm values={form} onChange={setForm} onSubmit={submit} loading={planLoading} fieldErrors={fieldErrors} />
-
-        {error && (
-          <p className="error-box" role="alert">
-            {error}
-          </p>
-        )}
-
-        {plan ? (
-          <>
-            <RouteList plan={plan} selectedId={selectedId} onSelect={setSelectedId} onPickCheckpoint={onPickCheckpoint} />
-            <p className="muted small tz-note">Times are in {timeZoneName()}.</p>
-            <RiskGuide />
-          </>
-        ) : (
-          !planLoading && (
-            <div className="empty">
-              <p>
-                Enter a trip to compare three routes. Weather is checked along each one at the time the truck will
-                actually be there, and the route with the least dangerous driving is recommended.
-              </p>
-              <RiskGuide open />
+    <TimeZoneContext.Provider value={plan?.origin.tz}>
+      <div className="app">
+        <aside className="panel">
+          <header className="brand">
+            <div className="logo" aria-hidden>
+              ⛟
             </div>
-          )
-        )}
-      </aside>
+            <div>
+              <h1>Weather-Aware Truck Routing</h1>
+              <p>Pick the safest route by weather, load and travel time.</p>
+            </div>
+          </header>
 
-      <main className="map-area">
-        <MapView
-          plan={plan}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
-          heat={heat}
-          heatVisible={heatVisible}
-          variable={variable}
-          hour={hour}
-          focus={focus}
-          onFocusClose={onFocusClose}
-        />
-        {planLoading && (
-          <div className="map-loading" role="status">
-            <span className="spinner dark" aria-hidden /> Finding routes and checking forecasts…
-          </div>
-        )}
-        {plan && (
-          <ForecastPanel
-            heat={heat}
-            loading={heatLoading}
-            error={heatError}
-            departure={plan.departure}
-            hour={hour}
-            onHour={setHour}
-            variable={variable}
-            onVariable={setVariable}
-            visible={heatVisible}
-            onVisible={setHeatVisible}
-            selected={selected}
+          {demoMode && <p className="demo-banner">Demo mode: roads and weather are synthetic, not real forecasts.</p>}
+
+          <TripForm
+            values={form}
+            onChange={setForm}
+            onSubmit={submit}
+            loading={planLoading}
+            fieldErrors={fieldErrors}
           />
-        )}
-      </main>
-    </div>
+
+          {error && (
+            <p className="error-box" role="alert">
+              {error}
+            </p>
+          )}
+
+          {plan ? (
+            <>
+              <RouteList
+                plan={plan}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                onPickCheckpoint={onPickCheckpoint}
+              />
+              <p className="muted small tz-note">
+                Times are local time at the origin, {zoneCity(plan.origin.tz)} (
+                {zoneAbbr(plan.origin.tz, new Date(plan.departure))}).
+              </p>
+              <RiskGuide />
+            </>
+          ) : (
+            !planLoading && (
+              <div className="empty">
+                <p>
+                  Enter a trip to compare three routes. Weather is checked along each one at the time the truck will
+                  actually be there, and the route with the least dangerous driving is recommended.
+                </p>
+                <RiskGuide open />
+              </div>
+            )
+          )}
+        </aside>
+
+        <main className="map-area">
+          <MapView
+            plan={plan}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+            heat={heat}
+            heatVisible={heatVisible}
+            variable={variable}
+            hour={hour}
+            focus={focus}
+            onFocusClose={onFocusClose}
+          />
+          {planLoading && (
+            <div className="map-loading" role="status">
+              <span className="spinner dark" aria-hidden /> Finding routes and checking forecasts…
+            </div>
+          )}
+          {plan && (
+            <ForecastPanel
+              heat={heat}
+              loading={heatLoading}
+              error={heatError}
+              departure={plan.departure}
+              hour={hour}
+              onHour={setHour}
+              variable={variable}
+              onVariable={setVariable}
+              visible={heatVisible}
+              onVisible={setHeatVisible}
+              selected={selected}
+              onRetry={() => {
+                const ctrl = new AbortController();
+                inflight.current = ctrl;
+                loadHeatmap(plan, ctrl.signal);
+              }}
+            />
+          )}
+        </main>
+      </div>
+    </TimeZoneContext.Provider>
   );
 }

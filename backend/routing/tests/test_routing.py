@@ -96,3 +96,18 @@ class TestAlternatives:
         monkeypatch.setattr(osrm, "get_json", lambda *a, **k: {"code": "NoRoute", "message": "Impossible route"})
         with pytest.raises(osrm.NoRouteError):
             osrm.OsrmRouting().routes((40, -100), (21, -157))
+
+
+def test_decode_polyline_matches_the_reference_example():
+    from routing.services.routing import decode_polyline
+
+    pts = decode_polyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@", precision=5)
+    assert pts == [(38.5, -120.2), (40.7, -120.95), (43.252, -126.453)]
+
+
+def test_road_summary_joins_legs_without_repeats():
+    from routing.services.routing import road_summary
+
+    legs = [{"summary": "I 55, I 70"}, {"summary": "I 70, I 25"}, {"summary": ""}]
+    assert road_summary(legs) == "I 55, I 70, I 25"
+    assert road_summary([{"summary": "A, B, C, D"}]) == "A, B, C"

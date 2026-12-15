@@ -43,7 +43,7 @@ export default function PlaceInput({ label, value, onChange, placeholder, invali
 
   const pick = (p: Place) => {
     typed.current = false;
-    onChange({ label: p.label, lat: p.lat, lon: p.lon });
+    onChange({ label: p.label, lat: p.lat, lon: p.lon, tz: p.tz });
     setOpen(false);
   };
 
@@ -86,7 +86,11 @@ export default function PlaceInput({ label, value, onChange, placeholder, invali
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
         onKeyDown={onKeyDown}
       />
-      {value.lat != null && <span className="pin-ok" title="Location picked">●</span>}
+      {value.lat != null && (
+        <span className="pin-ok" title="Location picked">
+          ●
+        </span>
+      )}
       {open && options.length > 0 && (
         <ul id={listId} role="listbox" className="suggestions">
           {options.map((p, i) => (

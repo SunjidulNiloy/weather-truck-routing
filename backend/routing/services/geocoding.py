@@ -66,11 +66,13 @@ class PhotonGeocoder:
         if hit is not None:
             return hit
         data = get_json("Photon", self.url, {"q": text, "limit": limit, "lang": "en"})
-        places = []
+        places: list[Place] = []
         for feat in (data or {}).get("features", []):
             lon, lat = feat["geometry"]["coordinates"][:2]
             label = photon_label(feat.get("properties", {}))
-            if label:
+            # Photon often lists a city and its county or district under the
+            # same name; two identical suggestions only confuse.
+            if label and all(p.label != label for p in places):
                 places.append(Place(label, float(lat), float(lon)))
         cache.set(key, places, 24 * 3600)
         return places
