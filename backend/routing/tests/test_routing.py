@@ -111,3 +111,5 @@ def test_road_summary_joins_legs_without_repeats():
     legs = [{"summary": "I 55, I 70"}, {"summary": "I 70, I 25"}, {"summary": ""}]
     assert road_summary(legs) == "I 55, I 70, I 25"
     assert road_summary([{"summary": "A, B, C, D"}]) == "A, B, C"
+    # OSRM sometimes separates names with a semicolon and repeats a road across legs.
+    assert road_summary([{"summary": "I 30; US 67"}, {"summary": "I 30, US 63"}]) == "I 30, US 67, US 63"

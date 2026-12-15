@@ -1,5 +1,5 @@
 import { zoneAbbr } from "../lib/format";
-import { zoneCity } from "../lib/timezone";
+import { originPlaceName } from "../lib/timezone";
 import type { PlaceInputValue } from "../types";
 import PlaceInput from "./PlaceInput";
 
@@ -73,7 +73,7 @@ export default function TripForm({ values, onChange, onSubmit, loading, fieldErr
           />
           <p id="departure-hint" className="departure-hint">
             {values.origin.tz
-              ? `${zoneCity(values.origin.tz)} time (${zoneAbbr(values.origin.tz)})`
+              ? `${originPlaceName(values.origin.label, values.origin.tz)} time (${zoneAbbr(values.origin.tz)})`
               : "Time zone set from the origin"}
           </p>
         </div>

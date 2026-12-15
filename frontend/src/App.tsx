@@ -6,7 +6,7 @@ import RiskGuide from "./components/RiskGuide";
 import RouteList from "./components/RouteList";
 import TripForm, { type TripFormValues } from "./components/TripForm";
 import { nextFullHour, zoneAbbr, zonedInputValue } from "./lib/format";
-import { TimeZoneContext, zoneCity } from "./lib/timezone";
+import { TimeZoneContext, originPlaceName } from "./lib/timezone";
 import type { Checkpoint, HeatVariable, HeatmapResponse, PlanResponse } from "./types";
 
 const FIELD_NAMES: Record<string, string> = {
@@ -189,7 +189,7 @@ export default function App() {
                 onPickCheckpoint={onPickCheckpoint}
               />
               <p className="muted small tz-note">
-                Times are local time at the origin, {zoneCity(plan.origin.tz)} (
+                Times are local time at the origin, {originPlaceName(plan.origin.label, plan.origin.tz)} (
                 {zoneAbbr(plan.origin.tz, new Date(plan.departure))}).
               </p>
               <RiskGuide />

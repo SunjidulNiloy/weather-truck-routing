@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 
 from django.conf import settings
 
@@ -48,11 +49,15 @@ def decode_polyline(encoded: str, precision: int = 6) -> list[LatLon]:
 
 
 def road_summary(legs: list[dict], limit: int = 3) -> str:
-    """Main roads of a route, from OSRM's per-leg summaries ("I 80, I 76")."""
+    """Main roads of a route, from OSRM's per-leg summaries ("I 80, I 76").
+
+    OSRM separates road names with commas and sometimes semicolons ("I 30; US 67"),
+    and repeats names across legs, so both are split and each road is kept once.
+    """
     names: list[str] = []
     for leg in legs:
-        for name in (leg.get("summary") or "").split(","):
-            name = name.strip()
+        for name in re.split(r"[,;]", leg.get("summary") or ""):
+            name = " ".join(name.split())
             if name and name not in names:
                 names.append(name)
     return ", ".join(names[:limit])
