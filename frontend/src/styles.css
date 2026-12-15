@@ -437,6 +437,9 @@ button.primary:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.route-stats dd.arrives {
+  white-space: normal;
+}
 .risk-bar {
   display: flex;
   height: 8px;

@@ -55,7 +55,7 @@ function RouteCard({ route, destTz, selected, onSelect, onPickCheckpoint }: Prop
         </div>
         <div>
           <dt>Arrives</dt>
-          <dd>
+          <dd className="arrives">
             {formatDateTime(arrival, tz)}
             {otherZone && (
               <small className="local-arrival">
