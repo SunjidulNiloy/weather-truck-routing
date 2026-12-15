@@ -10,8 +10,7 @@ safest route given the load weight.
 
 ![Three routes with risk-coloured checkpoints and the corridor risk heatmap](docs/screenshots/routes-risk.png)
 
-> Screenshots were taken in demo mode (synthetic roads and weather, see
-> [Demo mode](#demo-mode)) because the build environment had no access to the live APIs.
+> Screenshots were taken in demo mode
 
 ---
 
