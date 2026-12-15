@@ -76,6 +76,12 @@ REST_FRAMEWORK = {
 OSRM_BASE_URL = os.environ.get("OSRM_BASE_URL", "https://router.project-osrm.org")
 OPEN_METEO_URL = os.environ.get("OPEN_METEO_URL", "https://api.open-meteo.com/v1/forecast")
 OPEN_METEO_API_KEY = os.environ.get("OPEN_METEO_API_KEY", "")
+# Where the browser fetches forecasts when the server is rate limited (see
+# routing/services/weather.py). Set WEATHER_BROWSER_FALLBACK=0 to turn it off.
+OPEN_METEO_PUBLIC_URL = os.environ.get("OPEN_METEO_PUBLIC_URL", "https://api.open-meteo.com/v1/forecast")
+WEATHER_BROWSER_FALLBACK = os.environ.get("WEATHER_BROWSER_FALLBACK", "1") == "1"
+# Forecasts sent back by the browser for a full heatmap run to about 2 MB.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 16 * 1024 * 1024
 PHOTON_URL = os.environ.get("PHOTON_URL", "https://photon.komoot.io/api/")
 HTTP_USER_AGENT = os.environ.get("HTTP_USER_AGENT", "weather-aware-truck-routing/1.0")
 HTTP_TIMEOUT_S = float(os.environ.get("HTTP_TIMEOUT_S", "20"))

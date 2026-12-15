@@ -11,8 +11,9 @@ from .planner import TripRequest, plan_trip
 from .serializers import INTERVALS, MAX_DAYS_AHEAD, HeatmapSerializer, PlanSerializer
 from .services.geocoding import Place
 from .services.http import UpstreamError
-from .services.providers import geocoder
+from .services.providers import geocoder, weather_provider
 from .services.routing import NoRouteError
+from .services.weather import WeatherNeeded
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +55,30 @@ def geocode(request: Request) -> Response:
     return Response({"results": [p.as_dict() for p in places]})
 
 
+def _weather_needed(exc: WeatherNeeded) -> Response:
+    """Ask the browser to fetch these forecasts itself and send the request again."""
+    log.info("Open-Meteo refused the server (%s); asking the browser for %d cells", exc.reason, len(exc.cells))
+    return Response(
+        {"error": f"The weather service is limiting this server ({exc.reason}).", "weather_needed": exc.as_dict()},
+        status=status.HTTP_409_CONFLICT,
+    )
+
+
+def _supply_weather(d: dict) -> Response | None:
+    """Store forecasts sent by the browser; return an error response if they are unusable."""
+    supplied = d.get("weather")
+    if not supplied:
+        return None
+    provider = weather_provider()
+    if not hasattr(provider, "supply"):
+        return None
+    try:
+        provider.supply(supplied["cells"], supplied["data"], supplied["start_date"], supplied["end_date"])
+    except ValueError as exc:
+        return _error(f"The forecasts sent with the request could not be used ({exc}).", 400)
+    return None
+
+
 def _resolve(data: dict, field: str) -> Place:
     if "lat" in data and "lon" in data:
         label = data.get("label") or f"{data['lat']:.5f}, {data['lon']:.5f}"
@@ -81,6 +106,8 @@ def plan(request: Request) -> Response:
     if (round(origin.lat, 4), round(origin.lon, 4)) == (round(destination.lat, 4), round(destination.lon, 4)):
         return _error("Origin and destination are the same place.", 400)
 
+    if bad := _supply_weather(d):
+        return bad
     req = TripRequest(
         origin=origin,
         destination=destination,
@@ -93,6 +120,8 @@ def plan(request: Request) -> Response:
         return Response(plan_trip(req))
     except NoRouteError as exc:
         return _error(str(exc), 422)
+    except WeatherNeeded as exc:
+        return _weather_needed(exc)
     except UpstreamError as exc:
         log.warning("Upstream failure while planning: %s", exc)
         return _error(f"{exc.service} is unavailable right now ({exc.message}). Please try again.", 502)
@@ -105,8 +134,12 @@ def heatmap(request: Request) -> Response:
         return Response({"error": "Invalid heatmap request.", "fields": ser.errors}, status=400)
     d = ser.validated_data
     lines = [[(p[0], p[1]) for p in line] for line in d["routes"]]
+    if bad := _supply_weather(d):
+        return bad
     try:
         return Response(build_heatmap(lines, d["departure_time"], d["load_weight_lb"], d["hours"]))
+    except WeatherNeeded as exc:
+        return _weather_needed(exc)
     except UpstreamError as exc:
         log.warning("Upstream failure while building heatmap: %s", exc)
         return _error(f"{exc.service} is unavailable right now ({exc.message}).", 502)

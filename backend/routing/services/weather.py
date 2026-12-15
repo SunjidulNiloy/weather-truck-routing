@@ -4,6 +4,13 @@ Many checkpoints and heatmap cells fall in the same few kilometres, so
 locations are snapped to a 0.05 degree grid (about 3-5 km, close to the
 weather models' own resolution) and each snapped cell is fetched once per
 date range. Multi-location requests keep the number of HTTP calls small.
+
+Open-Meteo's free tier limits requests per IP address. A server on a shared
+host (such as Render's free plan) can find that limit already used up by
+other tenants. When that happens the API answers with ``weather_needed``: the
+list of cells and the exact query, so the user's browser can fetch them from
+Open-Meteo itself and send the same request again with the data attached.
+The server still does all of the risk scoring; the browser only fetches.
 """
 
 from __future__ import annotations
@@ -24,6 +31,9 @@ log = logging.getLogger(__name__)
 
 SNAP_DEG = 0.05
 CHUNK = 80
+MAX_SUPPLIED_CELLS = 1200
+RATE_LIMIT_KEY = "om:rate-limited"
+RATE_LIMIT_PAUSE_S = 15 * 60
 HOURLY_VARS = "wind_speed_10m,wind_gusts_10m,rain,showers,snowfall,temperature_2m"
 
 # Conversions to the risk table's units (mph, inches per hour, Fahrenheit).
@@ -73,6 +83,40 @@ def parse_location(payload: dict) -> WeatherSeries:
     )
 
 
+def query_params(start: date, end: date) -> dict[str, str]:
+    """Everything in an Open-Meteo query except the locations."""
+    return {
+        "hourly": HOURLY_VARS,
+        "wind_speed_unit": "mph",
+        "precipitation_unit": "inch",
+        "temperature_unit": "fahrenheit",
+        "timeformat": "unixtime",
+        "timezone": "GMT",
+        "start_date": start.isoformat(),
+        "end_date": end.isoformat(),
+    }
+
+
+class WeatherNeeded(Exception):
+    """Open-Meteo refused the server; the browser can fetch these cells instead."""
+
+    def __init__(self, cells: Sequence[LatLon], start: date, end: date, reason: str):
+        super().__init__(reason)
+        self.cells = list(cells)
+        self.start = start
+        self.end = end
+        self.reason = reason
+
+    def as_dict(self) -> dict:
+        return {
+            "reason": self.reason,
+            "url": settings.OPEN_METEO_PUBLIC_URL,
+            "params": query_params(self.start, self.end),
+            "cells": [[c[0], c[1]] for c in self.cells],
+            "chunk_size": CHUNK,
+        }
+
+
 class OpenMeteoWeather:
     def __init__(self) -> None:
         self.url = settings.OPEN_METEO_URL
@@ -82,14 +126,7 @@ class OpenMeteoWeather:
         params = {
             "latitude": ",".join(f"{c[0]:.4f}" for c in cells),
             "longitude": ",".join(f"{c[1]:.4f}" for c in cells),
-            "hourly": HOURLY_VARS,
-            "wind_speed_unit": "mph",
-            "precipitation_unit": "inch",
-            "temperature_unit": "fahrenheit",
-            "timeformat": "unixtime",
-            "timezone": "GMT",
-            "start_date": start.isoformat(),
-            "end_date": end.isoformat(),
+            **query_params(start, end),
         }
         if self.api_key:
             params["apikey"] = self.api_key
@@ -114,13 +151,41 @@ class OpenMeteoWeather:
 
         chunks = [missing[i : i + CHUNK] for i in range(0, len(missing), CHUNK)]
         if chunks:
+            if settings.WEATHER_BROWSER_FALLBACK and cache.get(RATE_LIMIT_KEY):
+                raise WeatherNeeded(missing, start, end, cache.get(RATE_LIMIT_KEY))
             log.info("Open-Meteo: %d cells cached, fetching %d in %d calls", len(found), len(missing), len(chunks))
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                for chunk, result in zip(chunks, pool.map(lambda c: self._fetch_chunk(c, start, end), chunks)):
-                    for cell, ser in zip(chunk, result):
-                        found[cell] = ser
-                        cache.set(self._key(cell, start, end), ser, settings.WEATHER_CACHE_SECONDS)
+            try:
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    for chunk, result in zip(chunks, pool.map(lambda c: self._fetch_chunk(c, start, end), chunks)):
+                        for cell, ser in zip(chunk, result):
+                            found[cell] = ser
+                            cache.set(self._key(cell, start, end), ser, settings.WEATHER_CACHE_SECONDS)
+            except UpstreamError as exc:
+                if exc.status != 429 or not settings.WEATHER_BROWSER_FALLBACK:
+                    raise
+                # Stop asking for a while: every call would be refused too.
+                cache.set(RATE_LIMIT_KEY, exc.message, RATE_LIMIT_PAUSE_S)
+                still = [c for c in missing if c not in found]
+                raise WeatherNeeded(still, start, end, exc.message) from exc
         return [found[c] for c in cells]
+
+    def supply(self, cells: Sequence[Sequence[float]], items: Sequence[dict], start: date, end: date) -> int:
+        """Store forecasts the browser fetched from Open-Meteo for these cells."""
+        if len(cells) != len(items):
+            raise ValueError("weather.cells and weather.data must be the same length")
+        if len(cells) > MAX_SUPPLIED_CELLS:
+            raise ValueError(f"at most {MAX_SUPPLIED_CELLS} weather cells can be supplied")
+        parsed = []
+        for cell, item in zip(cells, items):
+            if not isinstance(item, dict):
+                raise ValueError("each weather.data item must be an Open-Meteo location object")
+            try:
+                parsed.append((snap((float(cell[0]), float(cell[1]))), parse_location(item)))
+            except UpstreamError as exc:
+                raise ValueError(exc.message) from exc
+        for cell, ser in parsed:
+            cache.set(self._key(cell, start, end), ser, settings.WEATHER_CACHE_SECONDS)
+        return len(parsed)
 
     @staticmethod
     def _key(cell: LatLon, start: date, end: date) -> str:

@@ -16,10 +16,11 @@ log = logging.getLogger(__name__)
 class UpstreamError(Exception):
     """A third-party API failed or returned something unusable."""
 
-    def __init__(self, service: str, message: str):
+    def __init__(self, service: str, message: str, status: int | None = None):
         super().__init__(f"{service}: {message}")
         self.service = service
         self.message = message
+        self.status = status
 
 
 _session: requests.Session | None = None
@@ -64,5 +65,5 @@ def get_json(service: str, url: str, params: dict | None = None) -> object:
         log.warning("%s: HTTP %s: %s", service, resp.status_code, reason)
         if resp.status_code == 429 and not reason:
             reason = "too many requests right now, please try again in a minute"
-        raise UpstreamError(service, reason or f"HTTP {resp.status_code}")
+        raise UpstreamError(service, reason or f"HTTP {resp.status_code}", resp.status_code)
     return data

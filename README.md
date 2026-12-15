@@ -123,6 +123,16 @@ decides a tie. Warnings are added when the recommended route still has Severe or
 - The heatmap loads after the routes, so the routes and the recommendation show as soon as
   they are ready.
 
+### When Open-Meteo refuses the server
+
+Open-Meteo's free tier limits requests per IP address. On a shared host (Render's free plan,
+for example) other apps can use up that limit for the server's address. When Open-Meteo
+answers 429, the API replies `409` with `weather_needed`: the cells and the exact query. The
+browser fetches those forecasts from Open-Meteo itself (it allows cross-origin requests) and
+sends the same request again with them attached; the server then scores them as usual. The
+server remembers the refusal for 15 minutes so it doesn't keep asking. Turn this off with
+`WEATHER_BROWSER_FALLBACK=0`.
+
 ---
 
 ## Project structure

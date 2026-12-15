@@ -151,72 +151,89 @@ def test_upstream_failure_is_reported(client, monkeypatch, settings):
     providers.reset()
 
 
-def test_real_provider_path_with_recorded_shapes(client, monkeypatch, settings):
-    """Runs the OSRM + Open-Meteo code path end to end, with HTTP replaced by
-    responses shaped like the real APIs (multi-location list, unixtime, units)."""
+def _osrm_line(lat_off):
+    pts = [[-87.6 - i * 0.17, 41.8 + lat_off * (1 - abs(50 - i) / 50)] for i in range(101)]
+    return {
+        "geometry": {"coordinates": pts},
+        "legs": [{"annotation": {"duration": [100.0] * 100}, "summary": "I 80"}],
+    }
+
+
+def _fake_osrm(service, url, params=None):
+    assert params["alternatives"] == "3" and params["annotations"] == "duration"
+    return {"code": "Ok", "routes": [_osrm_line(0), _osrm_line(1.0), _osrm_line(-1.0)]}
+
+
+def _open_meteo_locations(params):
+    """Open-Meteo's answer for a query, shaped like the real API (one object per location)."""
     from datetime import date as date_cls
 
+    lats = [float(x) for x in params["latitude"].split(",")]
+    start = date_cls.fromisoformat(params["start_date"])
+    end = date_cls.fromisoformat(params["end_date"])
+    t0 = int(datetime(start.year, start.month, start.day, tzinfo=UTC).timestamp())
+    hours = ((end - start).days + 1) * 24
+    out = []
+    for lat in lats:
+        # Windier further north: 41.8N (route A) is Moderate, the northern
+        # detour B reaches No Travel, the southern detour C is calm.
+        wind = max(0.0, (lat - 40.9) * 30)
+        out.append(
+            {
+                "latitude": lat,
+                "hourly_units": {
+                    "time": "unixtime",
+                    "wind_speed_10m": "mp/h",
+                    "wind_gusts_10m": "mp/h",
+                    "rain": "inch",
+                    "showers": "inch",
+                    "snowfall": "inch",
+                    "temperature_2m": "°F",
+                },
+                "hourly": {
+                    "time": [t0 + 3600 * h for h in range(hours)],
+                    "wind_speed_10m": [wind] * hours,
+                    "wind_gusts_10m": [wind * 1.3] * hours,
+                    "rain": [0.0] * hours,
+                    "showers": [0.0] * hours,
+                    "snowfall": [0.0] * hours,
+                    "temperature_2m": [30.0] * hours,
+                },
+            }
+        )
+    return out
+
+
+@pytest.fixture
+def real_providers(settings):
+    from django.core.cache import cache
+
     from routing.services import providers
-    from routing.services import routing as osrm_mod
-    from routing.services import weather as om_mod
 
     settings.DEMO_MODE = False
     providers.reset()
+    cache.clear()
+    yield
+    providers.reset()
+    cache.clear()
 
-    def osrm_line(lat_off):
-        pts = [[-87.6 - i * 0.17, 41.8 + lat_off * (1 - abs(50 - i) / 50)] for i in range(101)]
-        return {
-            "geometry": {"coordinates": pts},
-            "legs": [{"annotation": {"duration": [100.0] * 100}, "summary": "I 80"}],
-        }
 
-    def fake_osrm(service, url, params=None):
-        assert params["alternatives"] == "3" and params["annotations"] == "duration"
-        return {"code": "Ok", "routes": [osrm_line(0), osrm_line(1.0), osrm_line(-1.0)]}
+def test_real_provider_path_with_recorded_shapes(client, monkeypatch, real_providers):
+    """Runs the OSRM + Open-Meteo code path end to end, with HTTP replaced by
+    responses shaped like the real APIs (multi-location list, unixtime, units)."""
+    from routing.services import routing as osrm_mod
+    from routing.services import weather as om_mod
 
     om_calls = []
 
     def fake_open_meteo(service, url, params=None):
         om_calls.append(params)
-        lats = [float(x) for x in params["latitude"].split(",")]
-        start = date_cls.fromisoformat(params["start_date"])
-        end = date_cls.fromisoformat(params["end_date"])
-        t0 = int(datetime(start.year, start.month, start.day, tzinfo=UTC).timestamp())
-        hours = ((end - start).days + 1) * 24
-        out = []
-        for lat in lats:
-            # Windier further north: 41.8N (route A) is Moderate, the northern
-            # detour B reaches No Travel, the southern detour C is calm.
-            wind = max(0.0, (lat - 40.9) * 30)
-            out.append(
-                {
-                    "latitude": lat,
-                    "hourly_units": {
-                        "time": "unixtime",
-                        "wind_speed_10m": "mp/h",
-                        "wind_gusts_10m": "mp/h",
-                        "rain": "inch",
-                        "showers": "inch",
-                        "snowfall": "inch",
-                        "temperature_2m": "°F",
-                    },
-                    "hourly": {
-                        "time": [t0 + 3600 * h for h in range(hours)],
-                        "wind_speed_10m": [wind] * hours,
-                        "wind_gusts_10m": [wind * 1.3] * hours,
-                        "rain": [0.0] * hours,
-                        "showers": [0.0] * hours,
-                        "snowfall": [0.0] * hours,
-                        "temperature_2m": [30.0] * hours,
-                    },
-                }
-            )
+        out = _open_meteo_locations(params)
         return out if len(out) > 1 else out[0]
 
-    monkeypatch.setattr(osrm_mod, "get_json", fake_osrm)
+    monkeypatch.setattr(osrm_mod, "get_json", _fake_osrm)
     monkeypatch.setattr(om_mod, "get_json", fake_open_meteo)
     resp = plan(client, origin={"lat": 41.8, "lon": -87.6}, destination={"lat": 41.8, "lon": -104.6})
-    providers.reset()
 
     assert resp.status_code == 200, resp.content
     data = resp.json()
@@ -228,3 +245,62 @@ def test_real_provider_path_with_recorded_shapes(client, monkeypatch, settings):
     assert by_id["A"]["risk_summary"]["max_label"] == "Moderate"
     assert by_id["C"]["duration_s"] > by_id["A"]["duration_s"]
     assert any("load" in (f["note"] or "") for c in by_id["B"]["checkpoints"] for f in c["risk"]["factors"])
+
+
+def test_rate_limited_server_asks_the_browser_for_forecasts(client, monkeypatch, real_providers):
+    """When Open-Meteo refuses the server, the API lists the cells to fetch;
+    sending the same request again with those forecasts gives the full plan."""
+    from routing.services import routing as osrm_mod
+    from routing.services import weather as om_mod
+    from routing.services.http import UpstreamError
+
+    om_calls = []
+
+    def refused(service, url, params=None):
+        om_calls.append(params)
+        raise UpstreamError("Open-Meteo", "Daily API request limit exceeded.", 429)
+
+    monkeypatch.setattr(osrm_mod, "get_json", _fake_osrm)
+    monkeypatch.setattr(om_mod, "get_json", refused)
+    trip = {"origin": {"lat": 41.8, "lon": -87.6}, "destination": {"lat": 41.8, "lon": -104.6}}
+    first = plan(client, **trip)
+
+    assert first.status_code == 409, first.content
+    needed = first.json()["weather_needed"]
+    assert needed["url"].startswith("https://") and needed["cells"]
+    assert needed["params"]["timeformat"] == "unixtime" and "latitude" not in needed["params"]
+
+    # What the browser does: fetch each chunk from Open-Meteo, then resend.
+    data = []
+    cells = needed["cells"]
+    for i in range(0, len(cells), needed["chunk_size"]):
+        chunk = cells[i : i + needed["chunk_size"]]
+        query = {
+            **needed["params"],
+            "latitude": ",".join(str(c[0]) for c in chunk),
+            "longitude": ",".join(str(c[1]) for c in chunk),
+        }
+        data += _open_meteo_locations(query)
+    supplied = {
+        "start_date": needed["params"]["start_date"],
+        "end_date": needed["params"]["end_date"],
+        "cells": cells,
+        "data": data,
+    }
+    calls_before = len(om_calls)
+    second = plan(client, **trip, weather=supplied)
+
+    assert second.status_code == 200, second.content
+    assert second.json()["recommendation"]["route_id"] == "C"
+    # The server remembers the refusal and does not ask Open-Meteo again.
+    assert len(om_calls) == calls_before
+
+
+def test_supplied_forecasts_are_validated(client, monkeypatch, real_providers):
+    from routing.services import routing as osrm_mod
+
+    monkeypatch.setattr(osrm_mod, "get_json", _fake_osrm)
+    bad = {"start_date": "2026-01-01", "end_date": "2026-01-02", "cells": [[41.8, -87.6]], "data": [{"hourly": {}}]}
+    resp = plan(client, origin={"lat": 41.8, "lon": -87.6}, destination={"lat": 41.8, "lon": -104.6}, weather=bad)
+    assert resp.status_code == 400
+    assert "could not be used" in resp.json()["error"]

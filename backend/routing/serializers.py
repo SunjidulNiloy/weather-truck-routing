@@ -22,6 +22,17 @@ class PlaceSerializer(serializers.Serializer):
         return attrs
 
 
+class SuppliedWeatherSerializer(serializers.Serializer):
+    """Forecasts the browser fetched from Open-Meteo after a ``weather_needed`` answer."""
+
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+    cells = serializers.ListField(
+        child=serializers.ListField(child=serializers.FloatField(), min_length=2, max_length=2), max_length=1200
+    )
+    data = serializers.ListField(child=serializers.DictField(), max_length=1200)
+
+
 class PlanSerializer(serializers.Serializer):
     origin = PlaceSerializer()
     destination = PlaceSerializer()
@@ -29,6 +40,7 @@ class PlanSerializer(serializers.Serializer):
     load_weight_lb = serializers.FloatField(min_value=0, max_value=MAX_LOAD_LB)
     checkpoint_interval_miles = serializers.ChoiceField(choices=INTERVALS, default=25)
     hos_breaks = serializers.BooleanField(default=True)
+    weather = SuppliedWeatherSerializer(required=False)
 
     def validate_departure_time(self, value: datetime) -> datetime:
         if value.tzinfo is None:
@@ -53,6 +65,7 @@ class HeatmapSerializer(serializers.Serializer):
     departure_time = serializers.DateTimeField()
     load_weight_lb = serializers.FloatField(min_value=0, max_value=MAX_LOAD_LB)
     hours = serializers.IntegerField(min_value=1, max_value=48, default=48)
+    weather = SuppliedWeatherSerializer(required=False)
 
     def validate_routes(self, value):
         for line in value:
