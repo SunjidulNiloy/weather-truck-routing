@@ -79,6 +79,7 @@ OPEN_METEO_API_KEY = os.environ.get("OPEN_METEO_API_KEY", "")
 PHOTON_URL = os.environ.get("PHOTON_URL", "https://photon.komoot.io/api/")
 HTTP_USER_AGENT = os.environ.get("HTTP_USER_AGENT", "weather-aware-truck-routing/1.0")
 HTTP_TIMEOUT_S = float(os.environ.get("HTTP_TIMEOUT_S", "20"))
+HTTP_CONNECT_TIMEOUT_S = float(os.environ.get("HTTP_CONNECT_TIMEOUT_S", "5"))
 
 # DEMO_MODE swaps every external API for deterministic synthetic providers
 # (fake roads + a moving storm). Useful offline and in tests.

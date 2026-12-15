@@ -165,4 +165,4 @@ Dockerfile, render.yaml   One container serves the API and the built React app
 ## Data attribution
 
 Routes © OpenStreetMap contributors via OSRM. Weather by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0).
-Place search by Photon (komoot). Basemap © OpenStreetMap contributors © CARTO.
+Place search by Photon (komoot). Basemap tiles © OpenStreetMap contributors.

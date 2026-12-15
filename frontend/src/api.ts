@@ -11,16 +11,37 @@ export class ApiError extends Error {
   }
 }
 
+// Longest we wait for one answer. The server gives up on slow upstream
+// services well before this, so hitting it means the connection is stuck.
+const TIMEOUT_MS = 120_000;
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const ctrl = new AbortController();
+  const outer = init?.signal;
+  const onAbort = () => ctrl.abort();
+  if (outer) {
+    if (outer.aborted) ctrl.abort();
+    else outer.addEventListener("abort", onAbort, { once: true });
+  }
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, TIMEOUT_MS);
   let resp: Response;
   try {
     resp = await fetch(path, {
       ...init,
+      signal: ctrl.signal,
       headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     });
   } catch (err) {
+    if (timedOut) throw new ApiError("The server took too long to answer. Please try again.", 0);
     if ((err as Error).name === "AbortError") throw err;
     throw new ApiError("Can't reach the server. Check your connection and try again.", 0);
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener("abort", onAbort);
   }
   const body = await resp.json().catch(() => ({}));
   if (!resp.ok) {
