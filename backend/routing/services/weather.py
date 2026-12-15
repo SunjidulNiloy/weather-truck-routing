@@ -155,7 +155,8 @@ class OpenMeteoWeather:
                 raise WeatherNeeded(missing, start, end, cache.get(RATE_LIMIT_KEY))
             log.info("Open-Meteo: %d cells cached, fetching %d in %d calls", len(found), len(missing), len(chunks))
             try:
-                with ThreadPoolExecutor(max_workers=4) as pool:
+                # Open-Meteo refuses too many requests at once from one address.
+                with ThreadPoolExecutor(max_workers=2) as pool:
                     for chunk, result in zip(chunks, pool.map(lambda c: self._fetch_chunk(c, start, end), chunks)):
                         for cell, ser in zip(chunk, result):
                             found[cell] = ser

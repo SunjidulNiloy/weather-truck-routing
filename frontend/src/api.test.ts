@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "./api";
+import { api, BUSY_RETRY_MS } from "./api";
 
 const needed = {
   url: "https://api.open-meteo.com/v1/forecast",
@@ -115,5 +115,48 @@ describe("weather fallback", () => {
         35000,
       ),
     ).rejects.toThrow("Minutely API request limit exceeded.");
+  });
+  it("sends at most two forecast requests at once and retries one refused as too busy", async () => {
+    BUSY_RETRY_MS.splice(0, BUSY_RETRY_MS.length, 0, 0);
+    const five = {
+      ...needed,
+      cells: needed.cells.concat([
+        [42.0, -89.0],
+        [42.1, -89.4],
+      ]),
+      chunk_size: 1,
+    };
+    let inFlight = 0;
+    let most = 0;
+    let meteoCalls = 0;
+    let planCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.startsWith("/api/plan")) {
+          planCalls++;
+          return planCalls === 1 ? json({ error: "limited", weather_needed: five }, 409) : json({ routes: [] });
+        }
+        const n = ++meteoCalls;
+        inFlight++;
+        most = Math.max(most, inFlight);
+        await new Promise((r) => setTimeout(r, 5));
+        inFlight--;
+        if (n === 1) return json({ error: true, reason: "Too many concurrent requests" }, 429);
+        const lat = Number(new URL(url).searchParams.get("latitude"));
+        return json({ latitude: lat, hourly: { time: [1] } });
+      }),
+    );
+    const out = await api.plan({
+      origin: { label: "Chicago, IL" },
+      destination: { label: "Denver, CO" },
+      departure_local: "2026-12-15T10:00",
+      load_weight_lb: 35000,
+      checkpoint_interval_miles: 25,
+      hos_breaks: true,
+    });
+    expect(out).toEqual({ routes: [] });
+    expect(most).toBe(2);
+    expect(meteoCalls).toBe(6); // five chunks, one sent twice
   });
 });

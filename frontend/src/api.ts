@@ -65,6 +65,55 @@ export interface WeatherNeeded {
   chunk_size: number;
 }
 
+/** Open-Meteo refuses too many requests at once from one address, so the page sends at most this many. */
+const MAX_PARALLEL = 2;
+let running = 0;
+const waiting: (() => void)[] = [];
+
+async function limited<T>(job: () => Promise<T>): Promise<T> {
+  if (running >= MAX_PARALLEL) await new Promise<void>((go) => waiting.push(go));
+  running++;
+  try {
+    return await job();
+  } finally {
+    running--;
+    waiting.shift()?.();
+  }
+}
+
+const pause = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((done, fail) => {
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(timer);
+      fail(new DOMException("Aborted", "AbortError"));
+    });
+  });
+
+/** Waits before retrying a chunk that Open-Meteo refused for being busy, not for the daily limit. */
+export const BUSY_RETRY_MS = [1500, 4000];
+
+async function fetchChunk(url: string, query: URLSearchParams, signal?: AbortSignal): Promise<unknown> {
+  for (let attempt = 0; ; attempt++) {
+    let resp: Response;
+    try {
+      resp = await limited(() => fetch(`${url}?${query}`, { signal }));
+    } catch (err) {
+      if ((err as Error).name === "AbortError") throw err;
+      throw new ApiError("Can't reach the weather service. Check your connection and try again.", 0);
+    }
+    const body = await resp.json().catch(() => null);
+    if (resp.ok && body !== null) return body;
+    const reason = body && typeof body === "object" && "reason" in body ? String(body.reason) : `HTTP ${resp.status}`;
+    const busy = resp.status === 429 && !/daily|hourly|minutely|monthly/i.test(reason);
+    if (busy && attempt < BUSY_RETRY_MS.length) {
+      await pause(BUSY_RETRY_MS[attempt], signal);
+      continue;
+    }
+    throw new ApiError(`The weather service is unavailable right now (${reason}).`, resp.status);
+  }
+}
+
 /**
  * Fetch the listed forecasts from Open-Meteo in the browser, in the server's
  * exact query format, so the server can score them. Open-Meteo allows
@@ -81,19 +130,7 @@ export async function fetchForecasts(needed: WeatherNeeded, signal?: AbortSignal
         latitude: chunk.map((c) => c[0].toFixed(4)).join(","),
         longitude: chunk.map((c) => c[1].toFixed(4)).join(","),
       });
-      let resp: Response;
-      try {
-        resp = await fetch(`${needed.url}?${query}`, { signal });
-      } catch (err) {
-        if ((err as Error).name === "AbortError") throw err;
-        throw new ApiError("Can't reach the weather service. Check your connection and try again.", 0);
-      }
-      const body = await resp.json().catch(() => null);
-      if (!resp.ok || body === null) {
-        const reason =
-          body && typeof body === "object" && "reason" in body ? String(body.reason) : `HTTP ${resp.status}`;
-        throw new ApiError(`The weather service is unavailable right now (${reason}).`, resp.status);
-      }
+      const body = await fetchChunk(needed.url, query, signal);
       const items: unknown[] = Array.isArray(body) ? body : [body];
       if (items.length !== chunk.length) throw new ApiError("The weather service returned an unexpected answer.", 502);
       return items;
