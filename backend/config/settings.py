@@ -97,6 +97,11 @@ WEATHER_CACHE_SECONDS = int(os.environ.get("WEATHER_CACHE_SECONDS", "1800"))
 HEATMAP_CORRIDOR_MILES = float(os.environ.get("HEATMAP_CORRIDOR_MILES", "40"))
 HEATMAP_MAX_CELLS = int(os.environ.get("HEATMAP_MAX_CELLS", "450"))
 
+# Django defaults to "same-origin", which strips the Referer from cross-origin requests.
+# OpenStreetMap's tile servers refuse tile requests without one (their tile usage policy),
+# so send the site's origin, and only the origin, to other sites.
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

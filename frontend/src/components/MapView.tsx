@@ -59,6 +59,7 @@ export default function MapView(p: Props) {
         url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
         maxZoom={19}
+        referrerPolicy="strict-origin-when-cross-origin"
       />
       <Pane name="heat" style={{ zIndex: 350 }} />
       {p.heat && p.heatVisible && <HeatmapLayer heat={p.heat} variable={p.variable} hour={p.hour} />}

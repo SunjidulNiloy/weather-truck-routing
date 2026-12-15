@@ -304,3 +304,9 @@ def test_supplied_forecasts_are_validated(client, monkeypatch, real_providers):
     resp = plan(client, origin={"lat": 41.8, "lon": -87.6}, destination={"lat": 41.8, "lon": -104.6}, weather=bad)
     assert resp.status_code == 400
     assert "could not be used" in resp.json()["error"]
+
+
+def test_pages_send_their_origin_as_referer_to_other_sites(client):
+    # OpenStreetMap's tile servers block tile requests that carry no Referer.
+    resp = client.get("/api/health")
+    assert resp["Referrer-Policy"] == "strict-origin-when-cross-origin"
